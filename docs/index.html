@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no" />
+<meta name="theme-color" content="#07080d" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="升维" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="description" content="双条系统：血条管今天，经验条管长期。" />
+<title>升维 · 双条系统</title>
+<link rel="manifest" href="manifest.webmanifest" />
+<link rel="icon" type="image/svg+xml" href="icons/icon.svg" />
+<link rel="apple-touch-icon" href="icons/icon-192.png" />
+<link rel="stylesheet" href="app.css" />
+</head>
+<body>
+
+<div id="app">
+
+  <!-- ============ 今日 ============ -->
+  <section class="page is-active" id="page-today" data-page="today">
+    <header class="topbar">
+      <div class="topbar-l">
+        <div class="date-line" id="todayDate">—</div>
+        <div class="day-line" id="dayLine">第 1 天</div>
+      </div>
+      <button class="streak-pill" id="streakPill" aria-label="连击">
+        <span class="flame" id="flameIcon">🔥</span>
+        <span class="streak-num" id="streakNum">0</span>
+      </button>
+    </header>
+
+    <div class="card blood-card" id="bloodCard">
+      <div class="blood-head">
+        <div>
+          <div class="kicker">今日血条</div>
+          <div class="blood-num">
+            <span id="bloodVal">100</span><span class="blood-unit">/100</span>
+          </div>
+        </div>
+        <div class="blood-state" id="bloodState">待出击</div>
+      </div>
+      <div class="blood-track" id="bloodTrack">
+        <div class="blood-fill" id="bloodFill" style="width:100%"></div>
+        <div class="blood-shine"></div>
+        <div class="blood-ticks" id="bloodTicks"></div>
+      </div>
+      <div class="blood-foot">
+        <span id="bloodPlan">计划 — 项</span>
+        <span id="bloodDone">0 / 0 完成</span>
+      </div>
+    </div>
+
+    <div class="card" id="clearedBanner" hidden>
+      <div class="cleared-inner">
+        <div class="cleared-icon">⚔️</div>
+        <div>
+          <div class="cleared-title">今日通关</div>
+          <div class="cleared-sub" id="clearedSub">血条归零，今天的怪清完了</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>今日任务</h2>
+        <div class="head-actions">
+          <button class="mini-btn muted" id="restBtn" title="休整卡">休整</button>
+          <button class="mini-btn" id="addTaskBtn">+ 添加</button>
+        </div>
+      </div>
+      <div class="task-list" id="taskList"></div>
+      <div class="empty" id="taskEmpty" hidden>
+        <p>还没有任务。加 3 件今天真正要做的事。</p>
+        <button class="primary-btn" id="emptyAddBtn">添加第一件事</button>
+      </div>
+    </div>
+
+    <div class="card" id="reviewCard">
+      <div class="card-head">
+        <h2>每日复盘</h2>
+        <span class="tag gold" id="reviewTag">+20 EXP</span>
+      </div>
+      <div class="review-body" id="reviewBody">
+        <label class="field">
+          <span>今天最有效的一件事</span>
+          <textarea id="rvBest" rows="2" placeholder="哪个动作真正推动了进度？"></textarea>
+        </label>
+        <label class="field">
+          <span>卡在哪</span>
+          <textarea id="rvBlock" rows="2" placeholder="什么拖住了你？环境、情绪、还是任务太大？"></textarea>
+        </label>
+        <label class="field">
+          <span>明天第一件事</span>
+          <textarea id="rvNext" rows="2" placeholder="起床后第一个动作"></textarea>
+        </label>
+        <button class="primary-btn wide" id="reviewSubmit">完成复盘</button>
+      </div>
+      <div class="review-done" id="reviewDone" hidden>
+        <div class="rd-row"><span>最有效</span><b id="rdBest">—</b></div>
+        <div class="rd-row"><span>卡点</span><b id="rdBlock">—</b></div>
+        <div class="rd-row"><span>明天第一件事</span><b id="rdNext">—</b></div>
+        <button class="ghost-btn" id="reviewEdit">编辑复盘</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>今日战绩</h2></div>
+      <div class="stat-row">
+        <div class="stat"><b id="todayExp">0</b><span>获得 EXP</span></div>
+        <div class="stat"><b id="todayDoneNum">0</b><span>完成任务</span></div>
+        <div class="stat"><b id="todayOverflow">0</b><span>加练</span></div>
+      </div>
+      <div class="exp-mini">
+        <div class="exp-mini-fill" id="expMiniFill"></div>
+      </div>
+      <div class="exp-mini-label" id="expMiniLabel">—</div>
+    </div>
+
+    <div class="page-foot">血条扣完 = 通关，不是失败</div>
+  </section>
+
+  <!-- ============ 成长 ============ -->
+  <section class="page" id="page-growth" data-page="growth">
+    <header class="topbar">
+      <div class="topbar-l">
+        <div class="date-line">成长</div>
+        <div class="day-line" id="growthSubtitle">—</div>
+      </div>
+    </header>
+
+    <div class="card hero-card">
+      <div class="hero-glow"></div>
+      <div class="hero-top">
+        <div class="ring" id="levelRing" style="--p:0">
+          <div class="ring-inner">
+            <span class="ring-icon" id="ringIcon">🌱</span>
+          </div>
+        </div>
+        <div class="hero-meta">
+          <div class="kicker" id="tierLabel">Lv.1 · 第 1 大级</div>
+          <h1 class="hero-title" id="tierName">启程者</h1>
+          <div class="hero-sub" id="smallLevel">小级 1 / 50</div>
+        </div>
+      </div>
+
+      <div class="exp-block">
+        <div class="exp-head">
+          <span>当前经验</span>
+          <span id="expText">0 / 40</span>
+        </div>
+        <div class="exp-track">
+          <div class="exp-fill" id="expFill" style="width:0%"></div>
+        </div>
+      </div>
+
+      <div class="metrics">
+        <div class="metric">
+          <span>大级进度</span>
+          <b id="tierProgress">1 / 10</b>
+        </div>
+        <div class="metric">
+          <span>总进度</span>
+          <b id="totalProgress">0.2%</b>
+        </div>
+        <div class="metric">
+          <span>距满级</span>
+          <b id="toMaxDays">—</b>
+        </div>
+      </div>
+
+      <div class="total-track"><div class="total-fill" id="totalFill"></div></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>数据</h2></div>
+      <div class="stat-grid">
+        <div class="stat-cell"><b id="statTotalExp">0</b><span>累计 EXP</span></div>
+        <div class="stat-cell"><b id="statCleared">0</b><span>通关天数</span></div>
+        <div class="stat-cell"><b id="statStreak">0</b><span>当前连击</span></div>
+        <div class="stat-cell"><b id="statBest">0</b><span>最长连击</span></div>
+        <div class="stat-cell"><b id="statTasks">0</b><span>完成任务</span></div>
+        <div class="stat-cell"><b id="statActive">0</b><span>活跃天数</span></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>战绩热力图</h2>
+        <span class="hint" id="heatHint">近 20 周</span>
+      </div>
+      <div class="heatmap-wrap">
+        <div class="heatmap" id="heatmap"></div>
+      </div>
+      <div class="heat-legend">
+        <span>少</span>
+        <i class="hc l0"></i><i class="hc l1"></i><i class="hc l2"></i><i class="hc l3"></i><i class="hc l4"></i>
+        <span>多</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>成就</h2>
+        <span class="hint" id="achCount">0 / 12</span>
+      </div>
+      <div class="ach-grid" id="achGrid"></div>
+    </div>
+
+    <div class="page-foot">等级只增不减，连击断了也只是从 0 数</div>
+  </section>
+
+  <!-- ============ 周战 ============ -->
+  <section class="page" id="page-quest" data-page="quest">
+    <header class="topbar">
+      <div class="topbar-l">
+        <div class="date-line">周战</div>
+        <div class="day-line" id="weekLabel">—</div>
+      </div>
+    </header>
+
+    <div class="card boss-card" id="bossCard">
+      <div class="boss-bg"></div>
+      <div class="boss-head">
+        <span class="tag boss">本周 BOSS</span>
+        <span class="hint" id="bossWeek">—</span>
+      </div>
+      <h1 class="boss-title" id="bossTitle">还没有设 Boss</h1>
+      <div class="boss-hint" id="bossHint">设一个本周要打赢的东西</div>
+      <div class="boss-track">
+        <div class="boss-fill" id="bossFill" style="width:0%"></div>
+      </div>
+      <div class="boss-foot">
+        <span id="bossProgress">0 / 3</span>
+        <span class="reward">+100 EXP</span>
+      </div>
+      <div class="boss-actions">
+        <button class="ghost-btn" id="bossEditBtn">设置</button>
+        <button class="primary-btn" id="bossHitBtn">打赢一次 ❯</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>本周概览</h2></div>
+      <div class="stat-row">
+        <div class="stat"><b id="wkExp">0</b><span>EXP</span></div>
+        <div class="stat"><b id="wkTasks">0</b><span>任务</span></div>
+        <div class="stat"><b id="wkClear">0</b><span>通关</span></div>
+      </div>
+      <div class="week-bars" id="weekBars"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>Boss 战记</h2></div>
+      <div class="boss-log" id="bossLog"></div>
+    </div>
+
+    <div class="page-foot">每周打赢一件难的事，一年就是 52 件</div>
+  </section>
+
+  <!-- ============ 设置 ============ -->
+  <section class="page" id="page-setup" data-page="setup">
+    <header class="topbar">
+      <div class="topbar-l">
+        <div class="date-line">设定</div>
+        <div class="day-line">改完立刻生效</div>
+      </div>
+    </header>
+
+    <div class="card">
+      <div class="card-head"><h2>我的满级</h2></div>
+      <label class="field">
+        <span>满级状态关键词</span>
+        <input id="setGoal" type="text" placeholder="例如：健康、专注、会赚钱、能表达" />
+      </label>
+      <label class="field">
+        <span>一句话愿景</span>
+        <textarea id="setVision" rows="2" placeholder="一年后我想要的生活是什么样"></textarea>
+      </label>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>等级结构</h2>
+        <span class="hint" id="levelStructHint">10 大级 × 50 小级</span>
+      </div>
+      <div class="row-2">
+        <label class="field">
+          <span>大级数</span>
+          <input id="setTiers" type="number" min="3" max="20" step="1" />
+        </label>
+        <label class="field">
+          <span>每大级小级数</span>
+          <input id="setPerTier" type="number" min="10" max="100" step="5" />
+        </label>
+      </div>
+      <div class="tier-editor" id="tierEditor"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>数值</h2>
+        <button class="link-btn" id="toggleAdv">展开</button>
+      </div>
+      <div class="adv" id="advPanel" hidden>
+        <div class="row-2">
+          <label class="field"><span>任务基础 EXP</span><input id="setBaseExp" type="number" min="5" max="100" step="5" /></label>
+          <label class="field"><span>复盘奖励</span><input id="setReviewExp" type="number" min="0" max="100" step="5" /></label>
+        </div>
+        <div class="row-3">
+          <label class="field"><span>简单</span><input id="setEasy" type="number" min="0" max="50" step="5" /></label>
+          <label class="field"><span>中等</span><input id="setNormal" type="number" min="0" max="50" step="5" /></label>
+          <label class="field"><span>困难</span><input id="setHard" type="number" min="0" max="50" step="5" /></label>
+        </div>
+        <div class="row-2">
+          <label class="field"><span>休整日通关线</span><input id="setRestTarget" type="number" min="10" max="100" step="10" /></label>
+          <label class="field"><span>最多结转</span><input id="setMaxCarry" type="number" min="0" max="10" step="1" /></label>
+        </div>
+        <p class="note">改数值不会重算已有经验，只影响之后的结算。</p>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>数据</h2></div>
+      <div class="btn-col">
+        <button class="ghost-btn" id="exportBtn">导出备份（JSON）</button>
+        <button class="ghost-btn" id="importBtn">导入备份</button>
+        <button class="ghost-btn" id="demoBtn">填入示例数据（体验用）</button>
+        <button class="danger-btn" id="resetBtn">清空所有数据</button>
+      </div>
+      <p class="note">数据只存在这台设备的浏览器里，不会上传到任何服务器。换手机请用导出/导入。</p>
+      <div class="build-info" id="buildInfo"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>规则速查</h2></div>
+      <ul class="rules">
+        <li><b>血条</b> 100 ÷ 计划数，扣完 = 通关</li>
+        <li><b>任务</b> 基础 20 EXP + 难度 0/10/20</li>
+        <li><b>结转</b> 昨天没做完的自动带上（最多 3 个），完成 +25%</li>
+        <li><b>加练</b> 通关后继续做，每项 +10%，最多 +50%</li>
+        <li><b>复盘</b> +20 EXP，顺便把明天的第一件事写下来</li>
+        <li><b>连击</b> 连续通关 5/10/15/20 EXP 封顶</li>
+        <li><b>休整</b> 每周 1 次，完成一半即通关，连击不断</li>
+        <li><b>升级</b> 第 1 级 40 EXP，越往后越贵，满级共 8 万 EXP</li>
+      </ul>
+    </div>
+
+    <div class="page-foot">升维 v2 · 双条系统</div>
+  </section>
+
+  <!-- ============ 底部导航 ============ -->
+  <nav class="tabbar" id="tabbar">
+    <button class="tab is-active" data-go="today">
+      <span class="tab-ico">⚔️</span><span class="tab-txt">今日</span>
+    </button>
+    <button class="tab" data-go="growth">
+      <span class="tab-ico">📈</span><span class="tab-txt">成长</span>
+    </button>
+    <button class="tab" data-go="quest">
+      <span class="tab-ico">👑</span><span class="tab-txt">周战</span>
+    </button>
+    <button class="tab" data-go="setup">
+      <span class="tab-ico">⚙️</span><span class="tab-txt">设定</span>
+    </button>
+  </nav>
+</div>
+
+<!-- ============ 底部弹层 ============ -->
+<div class="sheet-layer" id="sheetLayer" hidden>
+  <div class="sheet-backdrop" id="sheetBackdrop"></div>
+  <div class="sheet" id="sheet">
+    <div class="sheet-grab"></div>
+    <div class="sheet-head">
+      <h3 id="sheetTitle">标题</h3>
+      <button class="icon-btn" id="sheetClose">✕</button>
+    </div>
+    <div class="sheet-body" id="sheetBody"></div>
+  </div>
+</div>
+
+<div class="toast-layer" id="toastLayer"></div>
+<div class="fx-layer" id="fxLayer"></div>
+<div class="levelup-layer" id="levelupLayer" hidden>
+  <div class="levelup-card">
+    <div class="lu-burst"></div>
+    <div class="lu-icon" id="luIcon">🌱</div>
+    <div class="lu-kicker" id="luKicker">LEVEL UP</div>
+    <div class="lu-title" id="luTitle">启程者</div>
+    <div class="lu-sub" id="luSub">Lv.1 → Lv.2</div>
+    <button class="primary-btn" id="luClose">继续</button>
+  </div>
+</div>
+
+<!-- ============ 首次引导 ============ -->
+<div class="onboard" id="onboard" hidden>
+  <div class="ob-inner">
+    <div class="ob-steps" id="obSteps"><i class="on"></i><i></i><i></i></div>
+
+    <div class="ob-step" data-ob="1">
+      <div class="ob-kicker">第一步 / 3</div>
+      <h1>你要变成谁？</h1>
+      <p class="ob-desc">写下满级那一刻的样子。模糊也行，先写。</p>
+      <label class="field">
+        <span>满级关键词</span>
+        <input id="obGoal" type="text" placeholder="健康 · 专注 · 会赚钱 · 能表达" />
+      </label>
+      <div class="ob-chips" id="obGoalChips">
+        <button data-v="身体强、精力足、专注力强">🧬 身心</button>
+        <button data-v="能独立开发产品、有稳定副业收入">💻 独立开发</button>
+        <button data-v="表达清晰、能公开演讲、写作有影响力">🎤 表达</button>
+        <button data-v="作息规律、情绪稳定、关系融洽">🌿 生活</button>
+      </div>
+      <label class="field">
+        <span>一句话愿景（可留空）</span>
+        <textarea id="obVision" rows="2" placeholder="一年后我想要的生活是什么样"></textarea>
+      </label>
+      <div class="ob-note">
+        <div class="ob-bars">
+          <div class="ob-bar"><i style="width:72%"></i></div>
+          <div class="ob-bar exp"><i style="width:38%"></i></div>
+        </div>
+        <p>上面那条是<b>血条</b>，管今天；下面那条是<b>经验条</b>，管长期。<br>血条扣完不是失败，是<b>今天通关了</b>。</p>
+      </div>
+    </div>
+
+    <div class="ob-step" data-ob="2" hidden>
+      <div class="ob-kicker">第二步 / 3</div>
+      <h1>定个节奏</h1>
+      <p class="ob-desc">任务越少越容易通关，先少后多。满级约 400 天，不用急。</p>
+      <label class="field">
+        <span>每天计划几件事</span>
+        <div class="seg" id="obCount">
+          <button data-v="3">3 件</button>
+          <button data-v="5" class="on">5 件</button>
+          <button data-v="7">7 件</button>
+        </div>
+      </label>
+      <div class="row-2">
+        <label class="field"><span>大级数</span><input id="obTiers" type="number" value="10" min="3" max="20" /></label>
+        <label class="field"><span>每大级小级</span><input id="obPerTier" type="number" value="50" min="10" max="100" step="5" /></label>
+      </div>
+      <div class="ob-preview" id="obPreview"></div>
+    </div>
+
+    <div class="ob-step" data-ob="3" hidden>
+      <div class="ob-kicker">第三步 / 3</div>
+      <h1>今天先打三只怪</h1>
+      <p class="ob-desc">写 1~5 件今天真正会做的事。剩下的以后再加。</p>
+      <div id="obTasks" class="ob-tasks"></div>
+      <button class="ghost-btn wide" id="obAddRow">+ 再来一件</button>
+    </div>
+
+    <div class="ob-foot">
+      <button class="ghost-btn" id="obBack" hidden>上一步</button>
+      <button class="primary-btn" id="obNext">下一步</button>
+    </div>
+  </div>
+</div>
+
+<input type="file" id="fileInput" accept="application/json,.json" hidden />
+<script src="app.js"></script>
+</body>
+</html>
