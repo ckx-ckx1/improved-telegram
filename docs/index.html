@@ -13,9 +13,15 @@
 <link rel="manifest" href="manifest.webmanifest" />
 <link rel="icon" type="image/svg+xml" href="icons/icon.svg" />
 <link rel="apple-touch-icon" href="icons/icon-192.png" />
-<link rel="stylesheet" href="app.css" />
+<link rel="stylesheet" href="app.css?v=2.3.2" />
 </head>
 <body>
+
+<button class="update-bar" id="updateBar" hidden>
+  <span class="ub-dot"></span>
+  <span>有新版本</span>
+  <b>点这里刷新</b>
+</button>
 
 <div id="app">
 
@@ -316,7 +322,7 @@
     <header class="topbar">
       <div class="topbar-l">
         <div class="date-line">设定</div>
-        <div class="day-line">改完立刻生效</div>
+        <div class="day-line" id="setupSub">改完立刻生效</div>
       </div>
     </header>
 
@@ -400,7 +406,7 @@
       </ul>
     </div>
 
-    <div class="page-foot">升维 v2 · 双条系统</div>
+    <div class="page-foot" id="appFoot">升维 · 双条系统</div>
   </section>
 
   <!-- ============ 底部导航 ============ -->
@@ -516,6 +522,6 @@
 </div>
 
 <input type="file" id="fileInput" accept="application/json,.json" hidden />
-<script src="app.js"></script>
+<script src="app.js?v=2.3.2"></script>
 </body>
 </html>

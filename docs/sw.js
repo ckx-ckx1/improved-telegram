@@ -1,18 +1,21 @@
-const CACHE = 'shengwei-v2.1.0';
-const ASSETS = [
-  './',
-  './index.html',
-  './app.css',
-  './app.js',
-  './manifest.webmanifest',
-  './icons/icon.svg',
-  './icons/icon-192.png',
-  './icons/icon-512.png',
-];
+/* 升维 · Service Worker
+ *
+ * 缓存名由 tools/build_deploy.mjs 在打包时按 app.js 里的 APP_VERSION 自动写入。
+ *
+ * 设计要点：
+ * 1) 页面和脚本必须永远同版本 —— 靠 index.html 里的 ?v=版本号 保证，
+ *    所以这里不做「按固定文件名预缓存」，避免旧脚本被当成新脚本使用。
+ * 2) 网络优先：联网时永远拿最新；断网时回退缓存。
+ * 3) 图标这类基本不变的东西走缓存优先。
+ */
+const CACHE = 'shengwei-v2.3.2';
 
 self.addEventListener('install', e => {
   e.waitUntil(
-    caches.open(CACHE).then(c => c.addAll(ASSETS)).catch(() => { }).then(() => self.skipWaiting())
+    caches.open(CACHE)
+      .then(c => c.addAll(['./', './index.html', './manifest.webmanifest']))
+      .catch(() => { })
+      .then(() => self.skipWaiting())
   );
 });
 

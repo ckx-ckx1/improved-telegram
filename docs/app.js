@@ -21,7 +21,7 @@ const tap = (ms = 8) => { try { navigator.vibrate && navigator.vibrate(ms); } ca
 
 /* ---------------- 常量 ---------------- */
 const STORAGE_KEY = 'shengwei.v2';
-const APP_VERSION = '2.1.0';
+const APP_VERSION = '2.3.2';
 const WEEK_CN = '一二三四五六日';
 
 const DEFAULT_TIERS = [
@@ -862,6 +862,12 @@ function setVal(sel, v) {
 }
 
 function renderSetup() {
+  // 版本号放在最显眼的位置，方便一眼确认「更新到底成没成」
+  const sub = $('#setupSub');
+  if (sub) sub.textContent = `v${APP_VERSION} · 改完立刻生效`;
+  const foot = $('#appFoot');
+  if (foot) foot.textContent = `升维 v${APP_VERSION} · 双条系统`;
+
   setVal('#setGoal', S.profile.goal);
   setVal('#setVision', S.profile.vision);
   setVal('#setTiers', S.profile.tiers);
@@ -1852,6 +1858,67 @@ function loadDemo() {
   toast('已载入示例数据', 'good');
 }
 
+/* ---------------- 版本更新检测 ----------------
+   PWA 最常见的坑：手机上点图标是把旧页面从后台恢复，根本不会重新加载，
+   于是「明明更新了却看不到新功能」。
+
+   策略：
+   - 刚打开、用户还没动手 → 发现新版本直接静默换掉，用户无感
+   - 已经在用了 → 顶部弹一条，点一下自己决定何时刷新
+   - 最多静默重试 2 次，避免网络异常时无限刷新
+*/
+let updateBarShown = false;
+let userInteracted = false;
+
+function markInteracted() { userInteracted = true; }
+
+function showUpdateBar() {
+  if (updateBarShown) return;
+  updateBarShown = true;
+  const el = $('#updateBar');
+  if (el) el.hidden = false;
+  document.body.classList.add('has-update');
+}
+
+function updTries(n) {
+  try {
+    if (n === undefined) return +(sessionStorage.getItem('updTries') || 0);
+    sessionStorage.setItem('updTries', String(n));
+  } catch (e) { }
+  return 0;
+}
+
+async function checkForUpdate() {
+  if (updateBarShown || !navigator.onLine) return;
+  try {
+    const res = await fetch('sw.js?t=' + Date.now(), { cache: 'no-store' });
+    if (!res.ok) return;
+    const txt = await res.text();
+    const m = /shengwei-v([\d.]+)/.exec(txt);
+    if (!m || m[1] === APP_VERSION) { updTries(0); return; }
+
+    // 线上确实有更新。还没交互过就直接换掉，不打扰用户
+    if (!userInteracted && updTries() < 2) {
+      updTries(updTries() + 1);
+      forceUpdate();
+      return;
+    }
+    showUpdateBar();
+  } catch (e) { /* 断网或跨域，忽略 */ }
+}
+
+async function forceUpdate() {
+  const bar = $('#updateBar');
+  if (bar) bar.textContent = '正在更新…';
+  try {
+    const regs = await navigator.serviceWorker.getRegistrations();
+    await Promise.all(regs.map(r => r.unregister().catch(() => { })));
+    const keys = await caches.keys();
+    await Promise.all(keys.map(k => caches.delete(k)));
+  } catch (e) { }
+  location.reload();
+}
+
 /* ---------------- 启动 ---------------- */
 function storageOK() {
   try {
@@ -1895,10 +1962,20 @@ function boot() {
 
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) {
+      checkForUpdate();
       const k = todayKey();
       if (S.day.date !== k) { rollover(); syncDay(); render(); toast('新的一天，血条已重置', 'good'); }
     }
   });
+
+  /* 版本更新：开机先查（此时还没交互，可静默更新），之后回到前台/定时再查 */
+  const ub = $('#updateBar');
+  if (ub) ub.onclick = forceUpdate;
+  document.addEventListener('pointerdown', markInteracted, { capture: true, passive: true });
+  document.addEventListener('keydown', markInteracted, { capture: true });
+  checkForUpdate();
+  setTimeout(checkForUpdate, 2500);
+  setInterval(checkForUpdate, 30 * 60 * 1000);
 
   if (!storageOK()) {
     setTimeout(() => toast('这个打开方式存不了数据，请用 serve 的地址打开'), 1400);
