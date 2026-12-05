@@ -53,8 +53,16 @@
       </div>
     </div>
 
-    <div class="card" id="clearedBanner" hidden>
-      <div class="cleared-inner">
+    <button class="nudge" id="goalNudge" hidden>
+      <span class="nudge-ico">🎯</span>
+      <span class="nudge-body">
+        <b>还没有目标</b>
+        <i>每天临时想任务是撑不久的，先写下为什么</i>
+      </span>
+      <span class="nudge-go">去写 →</span>
+    </button>
+
+    <div class="card" id="clearedBanner" hidden>      <div class="cleared-inner">
         <div class="cleared-icon">⚔️</div>
         <div>
           <div class="cleared-title">今日通关</div>
@@ -120,6 +128,49 @@
     </div>
 
     <div class="page-foot">血条扣完 = 通关，不是失败</div>
+  </section>
+
+  <!-- ============ 目标 ============ -->
+  <section class="page" id="page-goals" data-page="goals">
+    <header class="topbar">
+      <div class="topbar-l">
+        <div class="date-line">目标</div>
+        <div class="day-line" id="goalsSub">还没有目标</div>
+      </div>
+      <button class="mini-btn" id="addGoalBtn">+ 新目标</button>
+    </header>
+
+    <div class="card north-card" id="northCard">
+      <div class="kicker">北极星 · 满级的样子</div>
+      <div class="north-title" id="northTitle">还没有写</div>
+      <div class="north-sub" id="northVision"></div>
+    </div>
+
+    <div id="goalList"></div>
+
+    <div class="card" id="goalEmpty" hidden>
+      <div class="empty">
+        <p>目标不是待办清单。<br>它是你每天那些小事<strong>为什么</strong>要做。</p>
+        <button class="primary-btn" id="emptyGoalBtn">写第一个目标</button>
+      </div>
+      <div class="goal-tpl">
+        <div class="goal-tpl-title">不知道写什么？先抄一个：</div>
+        <button data-t="变得更健康" data-i="💪" data-c="body">💪 变得更健康<em>体重 / 体能 / 睡眠</em></button>
+        <button data-t="做出一个作品" data-i="🚀" data-c="work">🚀 做出一个作品<em>上线 / 发布 / 被人用起来</em></button>
+        <button data-t="学会一项技能" data-i="🧠" data-c="mind">🧠 学会一项技能<em>能靠它接活那种</em></button>
+        <button data-t="存下一笔钱" data-i="💎" data-c="money">💎 存下一笔钱<em>有具体数字那种</em></button>
+      </div>
+    </div>
+
+    <div class="card" id="goalDoneCard" hidden>
+      <div class="card-head">
+        <h2>已完成</h2>
+        <span class="hint" id="goalDoneCount">0</span>
+      </div>
+      <div id="goalDoneList"></div>
+    </div>
+
+    <div class="page-foot">先有为什么，再有做什么</div>
   </section>
 
   <!-- ============ 成长 ============ -->
@@ -337,6 +388,7 @@
     <div class="card">
       <div class="card-head"><h2>规则速查</h2></div>
       <ul class="rules">
+        <li><b>目标</b> 大目标 → 里程碑 → 今日任务；完成里程碑 +150，完成目标 +500</li>
         <li><b>血条</b> 100 ÷ 计划数，扣完 = 通关</li>
         <li><b>任务</b> 基础 20 EXP + 难度 0/10/20</li>
         <li><b>结转</b> 昨天没做完的自动带上（最多 3 个），完成 +25%</li>
@@ -355,6 +407,9 @@
   <nav class="tabbar" id="tabbar">
     <button class="tab is-active" data-go="today">
       <span class="tab-ico">⚔️</span><span class="tab-txt">今日</span>
+    </button>
+    <button class="tab" data-go="goals">
+      <span class="tab-ico">🎯</span><span class="tab-txt">目标</span>
     </button>
     <button class="tab" data-go="growth">
       <span class="tab-ico">📈</span><span class="tab-txt">成长</span>

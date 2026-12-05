@@ -21,7 +21,7 @@ const tap = (ms = 8) => { try { navigator.vibrate && navigator.vibrate(ms); } ca
 
 /* ---------------- 常量 ---------------- */
 const STORAGE_KEY = 'shengwei.v2';
-const APP_VERSION = '2.0.0';
+const APP_VERSION = '2.1.0';
 const WEEK_CN = '一二三四五六日';
 
 const DEFAULT_TIERS = [
@@ -40,6 +40,19 @@ const DEFAULT_TIERS = [
 const DIFF = { easy: { label: '简单', chip: 'easy' }, normal: { label: '中等', chip: 'normal' }, hard: { label: '困难', chip: 'hard' } };
 const DIFF_ORDER = { easy: 0, normal: 1, hard: 2 };
 
+/* ---- 目标层 ---- */
+const GOAL_CATS = [
+  { id: 'body', name: '身体', icon: '💪' },
+  { id: 'work', name: '事业', icon: '🚀' },
+  { id: 'mind', name: '心智', icon: '🧠' },
+  { id: 'money', name: '财务', icon: '💎' },
+  { id: 'social', name: '关系', icon: '🤝' },
+  { id: 'life', name: '生活', icon: '🌿' },
+];
+const GOAL_ICONS = ['💪', '🚀', '🧠', '💎', '🤝', '🌿', '🎯', '📚', '🏃', '💻', '🎸', '✍️'];
+const MS_EXP = 150;    // 完成一个里程碑
+const GOAL_EXP = 500;  // 完成一个大目标
+
 const ACHIEVEMENTS = [
   { id: 'first_clear', icon: '🥇', name: '首次通关', desc: '第一次把血条扣到 0' },
   { id: 'streak7', icon: '🔥', name: '七日不熄', desc: '连续通关 7 天' },
@@ -53,6 +66,9 @@ const ACHIEVEMENTS = [
   { id: 'first_extra', icon: '⭐', name: '加练', desc: '通关后多做一件事' },
   { id: 'clear_backlog', icon: '🧹', name: '清债者', desc: '完成一个结转任务' },
   { id: 'reach_max', icon: '🏔️', name: '登顶', desc: '到达满级' },
+  { id: 'first_ms', icon: '🧱', name: '第一块砖', desc: '完成第一个里程碑' },
+  { id: 'first_goal', icon: '🎯', name: '说到做到', desc: '完成第一个大目标' },
+  { id: 'goal3', icon: '🏛️', name: '连下三城', desc: '累计完成 3 个大目标' },
 ];
 
 /* ---------------- 状态 ---------------- */
@@ -97,7 +113,7 @@ function newDay(date) {
 
 function defaultState() {
   return {
-    v: 2,
+    v: 3,
     createdAt: new Date().toISOString(),
     profile: defaultProfile(),
     tiers: makeTiers(10),
@@ -111,6 +127,7 @@ function defaultState() {
     achievements: {},
     restWeek: null,
     onboarded: false,
+    goals: [],
   };
 }
 
@@ -155,8 +172,43 @@ function migrate(s) {
   if (!out.day || !out.day.date) out.day = newDay(todayKey());
   out.day = Object.assign(newDay(out.day.date), out.day);
   out.day.review = Object.assign({ best: '', block: '', next: '', done: false }, out.day.review || {});
-  out.day.tasks = (out.day.tasks || []).map(t => Object.assign({ id: uid(), title: '', diff: 'normal', done: false, awarded: false, exp: 0, carried: false, extra: false }, t));
+  out.day.tasks = (out.day.tasks || []).map(t => Object.assign({
+    id: uid(), title: '', diff: 'normal', done: false, awarded: false,
+    exp: 0, carried: false, extra: false, goalId: null, msId: null,
+  }, t));
+  out.goals = Array.isArray(s.goals) ? s.goals.map(normalizeGoal) : [];
+  out.v = 3;
   return out;
+}
+
+/** 目标/里程碑的形状统一在这里收口，老数据、手改的备份都能安全进来 */
+function normalizeMs(m) {
+  return {
+    id: (m && m.id) || uid(),
+    title: String((m && m.title) || ''),
+    type: m && m.type === 'count' ? 'count' : 'check',
+    target: Math.max(1, parseInt(m && m.target, 10) || 1),
+    progress: Math.max(0, parseInt(m && m.progress, 10) || 0),
+    done: !!(m && m.done),
+    doneAt: (m && m.doneAt) || null,
+    awarded: !!(m && m.awarded),
+  };
+}
+
+function normalizeGoal(g) {
+  return {
+    id: g.id || uid(),
+    title: String(g.title || '未命名目标'),
+    icon: g.icon || '🎯',
+    cat: GOAL_CATS.some(c => c.id === g.cat) ? g.cat : 'life',
+    why: g.why || '',
+    due: g.due || '',
+    status: g.status === 'done' ? 'done' : 'active',
+    createdAt: g.createdAt || Date.now(),
+    doneAt: g.doneAt || null,
+    awarded: !!g.awarded,
+    milestones: (Array.isArray(g.milestones) ? g.milestones : []).map(normalizeMs),
+  };
 }
 
 /* ---------------- 等级数学 ---------------- */
@@ -308,6 +360,7 @@ function rollover() {
   S.day.tasks = carry.map(t => ({
     id: uid(), title: t.title, diff: t.diff,
     done: false, awarded: false, exp: 0, carried: true, extra: false,
+    goalId: t.goalId || null, msId: t.msId || null,
   }));
 
   const yest = addDays(tk, -1);
@@ -378,6 +431,9 @@ function checkAchievements(silent) {
   if (S.day.overflow > 0) changed = unlock('first_extra', silent) || changed;
   if (S.day.tasks.some(t => t.awarded && t.carried)) changed = unlock('clear_backlog', silent) || changed;
   if (resolveLevel(S.progress.totalExp).isMax) changed = unlock('reach_max', silent) || changed;
+  if (allMsDone() >= 1) changed = unlock('first_ms', silent) || changed;
+  if (doneGoals().length >= 1) changed = unlock('first_goal', silent) || changed;
+  if (doneGoals().length >= 3) changed = unlock('goal3', silent) || changed;
   if (changed) { save(); renderGrowth(); }
 }
 
@@ -402,6 +458,22 @@ function toggleTask(id) {
       S.progress.totalExp += amt;
       S.progress.totalTasks = (S.progress.totalTasks || 0) + 1;
       if (willOverflow) t.extra = true;
+
+      // 关联的计数型里程碑自动 +1，不用手动维护进度
+      if (t.msId) {
+        const g = findGoal(t.goalId);
+        const ms = g && g.milestones.find(m => m.id === t.msId);
+        if (ms && !ms.done && ms.type === 'count') {
+          ms.progress = Math.min(ms.target, ms.progress + 1);
+          if (ms.progress >= ms.target) {
+            const r = completeMilestone(ms, g);
+            if (r) setTimeout(() => toast(`🧱 里程碑达成「${ms.title}」`, 'gold'), 900);
+            if (r === 'goal') setTimeout(() => toast(`🎯 大目标完成「${g.title}」`, 'gold'), 1700);
+          }
+        } else if (ms && !ms.done && ms.type === 'check') {
+          setTimeout(() => toast(`「${ms.title}」要手动打勾才算完成`), 1100);
+        }
+      }
     }
     mutate(() => {
       const el = document.querySelector(`.task[data-id="${id}"] .task-exp`);
@@ -418,23 +490,26 @@ function toggleTask(id) {
   }
 }
 
-function addTask(title, diff) {
+function addTask(title, diff, goalId, msId) {
   if (!title.trim()) return;
   mutate(() => {
     const cleared = S.day.cleared;
     S.day.tasks.push({
       id: uid(), title: title.trim(), diff: diff || 'normal',
       done: false, awarded: false, exp: 0, carried: false, extra: cleared,
+      goalId: goalId || null, msId: msId || null,
     });
   });
   toast('已加入今日');
 }
 
-function editTask(id, title, diff) {
+function editTask(id, title, diff, goalId, msId) {
   mutate(() => {
     const t = S.day.tasks.find(x => x.id === id);
     if (!t) return;
     t.title = title.trim() || t.title;
+    t.goalId = goalId || null;
+    t.msId = msId || null;
     if (!t.awarded) t.diff = diff;
     else if (diff !== t.diff) toast('已完成的任务不能改难度');
   });
@@ -573,6 +648,8 @@ function renderToday() {
   }
 
   $('#clearedBanner').hidden = !d.cleared;
+  const nudge = $('#goalNudge');
+  if (nudge) nudge.hidden = (S.goals || []).length > 0;
   if (d.cleared) {
     const parts = [`今天清完了`, `+${d.exp} EXP`];
     if (S.streak > 1) parts.push(`连击 ×${S.streak}`);
@@ -596,6 +673,7 @@ function renderToday() {
           <div class="task-title">${esc(t.title)}</div>
           <div class="task-meta">
             <span class="chip ${dm.chip}">${dm.label}</span>
+            ${goalChip(t)}
             ${t.carried ? '<span class="chip carry">🔁 结转</span>' : ''}
             ${t.extra ? '<span class="chip extra">加练</span>' : ''}
             ${t.awarded && !t.done ? '<span class="chip">经验已计</span>' : ''}
@@ -825,6 +903,7 @@ function renderSetup() {
 function render() {
   syncHistory();
   renderToday();
+  renderGoals();
   renderGrowth();
   renderQuest();
   renderSetup();
@@ -933,7 +1012,7 @@ function closeSheet() {
 function openTaskSheet(id) {
   const t = id ? S.day.tasks.find(x => x.id === id) : null;
   const isEdit = !!t;
-  const cur = t || { title: '', diff: 'normal' };
+  const cur = t || { title: '', diff: 'normal', msId: null };
   openSheet(isEdit ? '编辑任务' : '添加任务', `
     <label class="field"><span>要做什么</span>
       <input id="shTitle" type="text" placeholder="动词开头，小到能立刻开始" value="${esc(cur.title)}">
@@ -945,6 +1024,7 @@ function openTaskSheet(id) {
         <button data-v="hard" class="${cur.diff === 'hard' ? 'on' : ''}">困难</button>
       </div>
     </label>
+    ${msSelectHTML(cur.msId)}
     <p class="note" id="shExpNote" style="margin-top:0"></p>
     <button class="primary-btn wide" id="shSave" style="margin-top:10px">${isEdit ? '保存' : '加入今日'}</button>
     ${isEdit ? '<button class="danger-btn wide" id="shDel" style="margin-top:9px">删除这个任务</button>' : ''}
@@ -964,14 +1044,452 @@ function openTaskSheet(id) {
     $('#shSave').onclick = () => {
       const title = $('#shTitle').value.trim();
       if (!title) { toast('写点内容'); return; }
+      const sel = $('#shMs');
+      let goalId = null, msId = null;
+      if (sel && sel.value) {
+        const parts = sel.value.split('::');
+        goalId = parts[0];
+        msId = parts[1];
+      }
       closeSheet();
-      if (isEdit) editTask(id, title, diff);
-      else addTask(title, diff);
+      if (isEdit) editTask(id, title, diff, goalId, msId);
+      else addTask(title, diff, goalId, msId);
     };
     if (isEdit) {
       $('#shDel').onclick = () => {
         closeSheet();
         setTimeout(() => removeTask(id), 60);
+      };
+    }
+  });
+}
+
+/* =========================================================
+   目标层：大目标 → 里程碑 → 今日任务
+   ========================================================= */
+function catMeta(id) { return GOAL_CATS.find(c => c.id === id) || GOAL_CATS[5]; }
+function findGoal(gid) { return (S.goals || []).find(g => g.id === gid) || null; }
+function findMs(gid, mid) { const g = findGoal(gid); return g ? (g.milestones.find(m => m.id === mid) || null) : null; }
+function activeGoals() { return (S.goals || []).filter(g => g.status !== 'done'); }
+function doneGoals() { return (S.goals || []).filter(g => g.status === 'done'); }
+function allMsDone() {
+  return (S.goals || []).reduce((n, g) => n + g.milestones.filter(m => m.done).length, 0);
+}
+
+function goalProgress(g) {
+  const n = g.milestones.length;
+  if (!n) return g.status === 'done' ? 100 : 0;
+  return Math.round(g.milestones.filter(m => m.done).length / n * 100);
+}
+
+function dueText(g) {
+  if (!g.due) return '';
+  const d = diffDays(todayKey(), g.due);
+  if (d > 0) return `剩 ${d} 天`;
+  if (d === 0) return '今天到期';
+  return `超期 ${-d} 天`;
+}
+
+/** 完成里程碑；返回 'goal' | 'ms' | null。不自带 mutate，由调用方统一结算经验 */
+function completeMilestone(ms, goal) {
+  if (!ms || ms.done) return null;
+  ms.done = true;
+  ms.doneAt = Date.now();
+  if (ms.type === 'count') ms.progress = Math.max(ms.progress, ms.target);
+  if (!ms.awarded) { ms.awarded = true; S.progress.totalExp += MS_EXP; }
+
+  const allDone = goal && goal.milestones.length > 0 && goal.milestones.every(m => m.done);
+  if (allDone && goal.status !== 'done') {
+    goal.status = 'done';
+    goal.doneAt = Date.now();
+    if (!goal.awarded) { goal.awarded = true; S.progress.totalExp += GOAL_EXP; }
+    return 'goal';
+  }
+  return 'ms';
+}
+
+function clickMilestone(gid, mid) {
+  const g = findGoal(gid);
+  const ms = g && g.milestones.find(m => m.id === mid);
+  if (!ms) return;
+
+  if (ms.done) {
+    if (g.status === 'done') { toast('目标已完成，里程碑不再改动'); return; }
+    if (ms.type === 'count') { toast('已完成，想重来在 ⋯ 里重置进度'); return; }
+    mutate(() => { ms.done = false; ms.doneAt = null; });
+    return;
+  }
+
+  const before = resolveLevel(S.progress.totalExp);
+  let res = null;
+
+  if (ms.type === 'count') {
+    ms.progress = Math.min(ms.target, ms.progress + 1);
+    if (ms.progress >= ms.target) res = completeMilestone(ms, g);
+    mutate(() => { }, before);
+    if (res) toast(`🧱 里程碑达成「${ms.title}」 +${MS_EXP} EXP`, 'gold');
+    else { toast(`进度 ${ms.progress} / ${ms.target}`); tap(8); }
+  } else {
+    res = completeMilestone(ms, g);
+    mutate(() => { }, before);
+    if (res) toast(`🧱 里程碑达成「${ms.title}」 +${MS_EXP} EXP`, 'gold');
+  }
+
+  if (res === 'goal') {
+    tap([12, 40, 12]);
+    setTimeout(() => toast(`🎯 大目标完成「${g.title}」 +${GOAL_EXP} EXP`, 'gold'), 700);
+  } else if (res) {
+    tap(14);
+  }
+}
+
+function saveGoal(data, gid) {
+  mutate(() => {
+    if (gid) {
+      const g = findGoal(gid);
+      if (g) Object.assign(g, data);
+    } else {
+      S.goals.push(normalizeGoal(Object.assign({
+        id: uid(), title: '新目标', icon: '🎯', cat: 'life', why: '', due: '',
+        status: 'active', createdAt: Date.now(), milestones: [],
+      }, data)));
+    }
+  });
+}
+
+function removeGoal(gid) {
+  mutate(() => {
+    const i = S.goals.findIndex(g => g.id === gid);
+    if (i >= 0) S.goals.splice(i, 1);
+    S.day.tasks.forEach(t => { if (t.goalId === gid) { t.goalId = null; t.msId = null; } });
+  });
+  toast('目标已删除');
+}
+
+function setGoalStatus(gid, status) {
+  const g = findGoal(gid);
+  if (!g) return;
+  if (status === 'done' && g.status !== 'done') {
+    const before = resolveLevel(S.progress.totalExp);
+    g.status = 'done';
+    g.doneAt = Date.now();
+    if (!g.awarded) { g.awarded = true; S.progress.totalExp += GOAL_EXP; }
+    mutate(() => { }, before);
+    toast(`🎯 目标完成 +${GOAL_EXP} EXP`, 'gold');
+  } else {
+    mutate(() => { g.status = 'active'; g.doneAt = null; });
+  }
+}
+
+function saveMilestone(gid, data, mid) {
+  mutate(() => {
+    const g = findGoal(gid);
+    if (!g) return;
+    if (mid) {
+      const m = g.milestones.find(x => x.id === mid);
+      if (!m) return;
+      Object.assign(m, data);
+      if (m.type === 'count') {
+        m.progress = clamp(m.progress, 0, m.target);
+        if (m.progress >= m.target && !m.done) completeMilestone(m, g);
+      } else {
+        m.target = 1;
+        m.progress = m.done ? 1 : 0;
+      }
+    } else {
+      g.milestones.push(normalizeMs(Object.assign({ type: 'check', target: 1 }, data)));
+    }
+  });
+}
+
+function removeMilestone(gid, mid) {
+  mutate(() => {
+    const g = findGoal(gid);
+    if (!g) return;
+    const i = g.milestones.findIndex(m => m.id === mid);
+    if (i >= 0) g.milestones.splice(i, 1);
+    S.day.tasks.forEach(t => { if (t.msId === mid) { t.msId = null; if (!findGoal(t.goalId)) t.goalId = null; } });
+  });
+  toast('里程碑已删除');
+}
+
+function resetMilestone(gid, mid) {
+  mutate(() => {
+    const m = findMs(gid, mid);
+    if (!m) return;
+    m.progress = 0;
+    m.done = false;
+    m.doneAt = null;
+  });
+  toast('进度已重置（经验不回收）');
+}
+
+/** 从里程碑一键生成今日任务 */
+function taskFromMs(gid, mid) {
+  const g = findGoal(gid);
+  const ms = g && g.milestones.find(m => m.id === mid);
+  if (!ms) return;
+  const cleared = S.day.cleared;
+  mutate(() => {
+    S.day.tasks.push({
+      id: uid(), title: ms.title, diff: 'normal',
+      done: false, awarded: false, exp: 0,
+      carried: false, extra: cleared, goalId: gid, msId: mid,
+    });
+  });
+  toast(`已加入今日：${ms.title.length > 12 ? ms.title.slice(0, 12) + '…' : ms.title}`, 'good');
+  tap(10);
+}
+
+/* ---------------- 渲染：目标 ---------------- */
+function msSelectHTML(selectedMsId) {
+  const list = activeGoals().filter(g => g.milestones.some(m => !m.done));
+  if (!list.length) return '';
+  let html = '<label class="field"><span>属于哪个目标（可选）</span><select id="shMs">';
+  html += '<option value="">不关联</option>';
+  for (const g of list) {
+    const open = g.milestones.filter(m => !m.done);
+    if (!open.length) continue;
+    html += `<optgroup label="${esc((g.icon || '🎯') + ' ' + g.title)}">`;
+    for (const m of open) {
+      const label = m.type === 'count' ? `${m.title}（${m.progress}/${m.target}）` : m.title;
+      const sel = selectedMsId === m.id ? ' selected' : '';
+      html += `<option value="${g.id}::${m.id}"${sel}>${esc(label)}</option>`;
+    }
+    html += '</optgroup>';
+  }
+  html += '</select></label>';
+  return html;
+}
+
+function goalChip(t) {
+  if (!t.goalId) return '';
+  const g = findGoal(t.goalId);
+  if (!g) return '';
+  const name = g.title.length > 7 ? g.title.slice(0, 7) + '…' : g.title;
+  return `<span class="chip goal">${esc(g.icon || '🎯')} ${esc(name)}</span>`;
+}
+
+function msRowHTML(g, m) {
+  const isCount = m.type === 'count';
+  const pct = isCount ? clamp(Math.round(m.progress / m.target * 100), 0, 100) : 0;
+  const sub = m.done ? '已完成' : isCount ? `${m.progress} / ${m.target}` : '未完成';
+  return `<div class="ms-row ${m.done ? 'done' : ''}" data-mid="${m.id}">
+    <button class="ms-check" data-act="mtoggle">${m.done ? '✓' : (isCount ? '+' : '')}</button>
+    <div class="ms-body" data-act="medit">
+      <div class="ms-title">${esc(m.title)}</div>
+      ${isCount ? `<div class="ms-progress"><i style="width:${pct}%"></i></div>` : ''}
+      <div class="ms-sub">${sub}</div>
+    </div>
+    ${m.done ? '' : '<button class="ms-add" data-act="mtoday">→今日</button>'}
+  </div>`;
+}
+
+function goalCardHTML(g) {
+  const c = catMeta(g.cat);
+  const total = g.milestones.length;
+  const doneN = g.milestones.filter(m => m.done).length;
+  const pct = goalProgress(g);
+  const due = dueText(g);
+  const meta = [c.name, total ? `${doneN}/${total} 里程碑` : '还没有里程碑', due].filter(Boolean).join(' · ');
+  const rows = g.milestones.map(m => msRowHTML(g, m)).join('');
+  return `<div class="card goal-card" data-gid="${g.id}">
+    <div class="goal-head">
+      <div class="goal-icon">${esc(g.icon || c.icon)}</div>
+      <div class="goal-meta">
+        <div class="goal-title">${esc(g.title)}</div>
+        <div class="goal-sub">${esc(meta)}</div>
+      </div>
+      <button class="task-menu" data-act="gedit">⋯</button>
+    </div>
+    <div class="goal-bar"><i style="width:${pct}%"></i></div>
+    ${g.why ? `<div class="goal-why">「${esc(g.why)}」</div>` : ''}
+    <div class="ms-list">${rows || '<div class="ms-empty">还没有里程碑。加一个<strong>能量出来</strong>的，比如「12 周」「3 次」「1 个作品」。</div>'}</div>
+    <div class="goal-foot">
+      <button class="ghost-btn" data-act="madd">+ 里程碑</button>
+    </div>
+  </div>`;
+}
+
+function renderGoals() {
+  const act = activeGoals(), dn = doneGoals();
+  $('#goalsSub').textContent = act.length
+    ? `${act.length} 个进行中${dn.length ? ` · ${dn.length} 已完成` : ''}`
+    : (dn.length ? `${dn.length} 个已完成` : '还没有目标');
+
+  const goalTxt = (S.profile.goal || '').trim();
+  $('#northTitle').textContent = goalTxt || '还没有写满级的样子';
+  $('#northVision').textContent = (S.profile.vision || '').trim() || '去「设定」写下你要变成谁';
+
+  $('#goalEmpty').hidden = (S.goals || []).length > 0;
+  $('#goalList').innerHTML = act.map(goalCardHTML).join('');
+
+  const dcard = $('#goalDoneCard');
+  if (dcard) {
+    dcard.hidden = dn.length === 0;
+    $('#goalDoneCount').textContent = dn.length;
+    $('#goalDoneList').innerHTML = dn.map(g => {
+      const c = catMeta(g.cat);
+      return `<div class="done-goal" data-gid="${g.id}">
+        <span class="dg-ico">${esc(g.icon || c.icon)}</span>
+        <div class="dg-body">
+          <div class="dg-title">${esc(g.title)}</div>
+          <div class="dg-sub">${c.name} · ${g.milestones.length} 个里程碑</div>
+        </div>
+        <button class="task-menu" data-act="gedit">⋯</button>
+      </div>`;
+    }).join('');
+  }
+}
+
+/* ---------------- 弹层：目标 / 里程碑 ---------------- */
+function openGoalSheet(gid, preset) {
+  const g = gid ? findGoal(gid) : null;
+  const isEdit = !!g;
+  const cur = g
+    ? { title: g.title, icon: g.icon, cat: g.cat, why: g.why, due: g.due, status: g.status }
+    : Object.assign({ title: '', icon: '🎯', cat: 'life', why: '', due: '', status: 'active' }, preset || {});
+
+  const iconBtns = GOAL_ICONS.map(i =>
+    `<button data-v="${i}" class="${cur.icon === i ? 'on' : ''}">${i}</button>`).join('');
+  const catBtns = GOAL_CATS.map(c =>
+    `<button data-v="${c.id}" class="${cur.cat === c.id ? 'on' : ''}">${c.name}</button>`).join('');
+
+  openSheet(isEdit ? '编辑目标' : '新建目标', `
+    <label class="field"><span>图标</span>
+      <div class="icon-picker" id="gIcon">${iconBtns}</div>
+    </label>
+    <label class="field"><span>目标</span>
+      <input id="gTitle" type="text" placeholder="比如：减重 10 公斤 / 上线我的 App" value="${esc(cur.title)}">
+    </label>
+    <label class="field"><span>分类</span>
+      <div class="seg wrap" id="gCat">${catBtns}</div>
+    </label>
+    <label class="field"><span>截止日期（可留空）</span>
+      <input id="gDue" type="date" value="${esc(cur.due || '')}">
+    </label>
+    <label class="field"><span>为什么做（可留空）</span>
+      <textarea id="gWhy" rows="2" placeholder="写不动的那天，这句话能把你拉回来">${esc(cur.why)}</textarea>
+    </label>
+    <button class="primary-btn wide" id="gSave" style="margin-top:6px">${isEdit ? '保存' : '创建目标'}</button>
+    ${isEdit ? `<div class="row-2" style="margin-top:9px">
+      <button class="ghost-btn" id="gDone">${cur.status === 'done' ? '恢复进行中' : '标记完成'}</button>
+      <button class="danger-btn" id="gDel">删除</button>
+    </div>` : ''}
+  `, () => {
+    let icon = cur.icon, cat = cur.cat;
+    $$('#gIcon button').forEach(b => {
+      b.onclick = () => {
+        icon = b.dataset.v;
+        $$('#gIcon button').forEach(x => x.classList.toggle('on', x === b));
+        tap(6);
+      };
+    });
+    $$('#gCat button').forEach(b => {
+      b.onclick = () => {
+        cat = b.dataset.v;
+        $$('#gCat button').forEach(x => x.classList.toggle('on', x === b));
+        tap(6);
+      };
+    });
+    if (!isEdit) focusLater('#gTitle', 300);
+
+    $('#gSave').onclick = () => {
+      const title = $('#gTitle').value.trim();
+      if (!title) { toast('先写一个目标'); return; }
+      const data = {
+        title, icon, cat,
+        due: $('#gDue').value || '',
+        why: $('#gWhy').value.trim(),
+      };
+      closeSheet();
+      saveGoal(data, gid);
+      toast(isEdit ? '已保存' : '目标已创建，接下来给它加里程碑', 'good');
+    };
+
+    if (isEdit) {
+      $('#gDone').onclick = () => {
+        closeSheet();
+        setTimeout(() => setGoalStatus(gid, cur.status === 'done' ? 'active' : 'done'), 60);
+      };
+      $('#gDel').onclick = () => {
+        closeSheet();
+        setTimeout(() => {
+          openSheet('删除目标', `
+            <p class="note" style="margin-top:0;font-size:13px;line-height:1.7">
+              会一起删掉它下面的 ${g.milestones.length} 个里程碑。<br>
+              已经拿到的经验不会回收，关联的今日任务会保留。
+            </p>
+            <button class="danger-btn wide" id="gdOk" style="margin-top:8px">确认删除</button>
+            <button class="ghost-btn wide" id="gdNo" style="margin-top:9px">取消</button>
+          `, () => {
+            $('#gdOk').onclick = () => { closeSheet(); setTimeout(() => removeGoal(gid), 60); };
+            $('#gdNo').onclick = closeSheet;
+          });
+        }, 80);
+      };
+    }
+  });
+}
+
+function openMsSheet(gid, mid) {
+  const m = mid ? findMs(gid, mid) : null;
+  const isEdit = !!m;
+  const cur = m || { title: '', type: 'check', target: 3, progress: 0, done: false };
+
+  openSheet(isEdit ? '编辑里程碑' : '新建里程碑', `
+    <label class="field"><span>里程碑</span>
+      <input id="mTitle" type="text" placeholder="比如：连续 12 周每周运动 3 次" value="${esc(cur.title)}">
+    </label>
+    <label class="field"><span>怎么算完成</span>
+      <div class="seg" id="mType">
+        <button data-v="check" class="${cur.type !== 'count' ? 'on' : ''}">打勾（一次性）</button>
+        <button data-v="count" class="${cur.type === 'count' ? 'on' : ''}">计数（做够 N 次）</button>
+      </div>
+    </label>
+    <label class="field" id="mTargetRow" ${cur.type === 'count' ? '' : 'hidden'}>
+      <span>要做多少次</span>
+      <input id="mTarget" type="number" min="1" max="999" step="1" value="${cur.type === 'count' ? cur.target : 3}">
+    </label>
+    <p class="note" style="margin-top:0">计数型的里程碑，每完成一次关联的今日任务就自动 +1 —— 不用手动维护进度。</p>
+    <button class="primary-btn wide" id="mSave" style="margin-top:8px">${isEdit ? '保存' : '添加'}</button>
+    ${isEdit ? `<div class="row-2" style="margin-top:9px">
+      ${cur.type === 'count' ? '<button class="ghost-btn" id="mReset">重置进度</button>' : '<button class="ghost-btn" id="mReset" disabled>重置进度</button>'}
+      <button class="danger-btn" id="mDel">删除</button>
+    </div>` : ''}
+  `, () => {
+    let type = cur.type === 'count' ? 'count' : 'check';
+    const tRow = $('#mTargetRow');
+    $$('#mType button').forEach(b => {
+      b.onclick = () => {
+        type = b.dataset.v;
+        $$('#mType button').forEach(x => x.classList.toggle('on', x === b));
+        tRow.hidden = type !== 'count';
+        tap(6);
+      };
+    });
+    if (!isEdit) focusLater('#mTitle', 300);
+
+    $('#mSave').onclick = () => {
+      const title = $('#mTitle').value.trim();
+      if (!title) { toast('写点内容'); return; }
+      const data = {
+        title, type,
+        target: type === 'count' ? clamp(parseInt($('#mTarget').value, 10) || 3, 1, 999) : 1,
+      };
+      closeSheet();
+      saveMilestone(gid, data, mid);
+      toast(isEdit ? '已保存' : '里程碑已添加', 'good');
+    };
+
+    if (isEdit) {
+      $('#mReset').onclick = () => {
+        closeSheet();
+        setTimeout(() => resetMilestone(gid, mid), 60);
+      };
+      $('#mDel').onclick = () => {
+        closeSheet();
+        setTimeout(() => removeMilestone(gid, mid), 60);
       };
     }
   });
@@ -1061,7 +1579,7 @@ function finishOnboarding() {
 }
 
 /* ---------------- 事件绑定 ---------------- */
-const PAGES = ['today', 'growth', 'quest', 'setup'];
+const PAGES = ['today', 'goals', 'growth', 'quest', 'setup'];
 
 function go(page) {
   if (!PAGES.includes(page)) page = 'today';
@@ -1105,6 +1623,35 @@ function bindEvents() {
   /* Boss */
   $('#bossEditBtn').onclick = openBossSheet;
   $('#bossHitBtn').onclick = hitBoss;
+
+  /* 目标 */
+  $('#addGoalBtn').onclick = () => openGoalSheet();
+  $('#emptyGoalBtn').onclick = () => openGoalSheet();
+  $('#northCard').onclick = () => go('setup');
+  $('#goalNudge').onclick = () => go('goals');
+  $$('.goal-tpl button').forEach(b => {
+    b.onclick = () => openGoalSheet(null, {
+      title: b.dataset.t, icon: b.dataset.i, cat: b.dataset.c,
+    });
+  });
+  $('#goalList').addEventListener('click', e => {
+    const card = e.target.closest('.goal-card');
+    if (!card) return;
+    const gid = card.dataset.gid;
+    const act = e.target.closest('[data-act]');
+    const a = act ? act.dataset.act : null;
+    const row = e.target.closest('.ms-row');
+    const mid = row ? row.dataset.mid : null;
+    if (a === 'gedit') openGoalSheet(gid);
+    else if (a === 'madd') openMsSheet(gid);
+    else if (a === 'mtoggle' && mid) clickMilestone(gid, mid);
+    else if (a === 'medit' && mid) openMsSheet(gid, mid);
+    else if (a === 'mtoday' && mid) taskFromMs(gid, mid);
+  });
+  $('#goalDoneList').addEventListener('click', e => {
+    const el = e.target.closest('.done-goal');
+    if (el) openGoalSheet(el.dataset.gid);
+  });
 
   /* 弹层关闭 */
   $('#sheetClose').onclick = closeSheet;
