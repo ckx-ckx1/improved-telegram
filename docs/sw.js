@@ -8,7 +8,7 @@
  * 2) 网络优先：联网时永远拿最新；断网时回退缓存。
  * 3) 图标这类基本不变的东西走缓存优先。
  */
-const CACHE = 'shengwei-v2.3.2';
+const CACHE = 'shengwei-v2.4.0';
 
 self.addEventListener('install', e => {
   e.waitUntil(

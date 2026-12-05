@@ -21,7 +21,7 @@ const tap = (ms = 8) => { try { navigator.vibrate && navigator.vibrate(ms); } ca
 
 /* ---------------- 常量 ---------------- */
 const STORAGE_KEY = 'shengwei.v2';
-const APP_VERSION = '2.3.2';
+const APP_VERSION = '2.4.0';
 const WEEK_CN = '一二三四五六日';
 
 const DEFAULT_TIERS = [
@@ -128,6 +128,7 @@ function defaultState() {
     restWeek: null,
     onboarded: false,
     goals: [],
+    plan: {},
   };
 }
 
@@ -177,7 +178,16 @@ function migrate(s) {
     exp: 0, carried: false, extra: false, goalId: null, msId: null,
   }, t));
   out.goals = Array.isArray(s.goals) ? s.goals.map(normalizeGoal) : [];
-  out.v = 3;
+  // 未来排期：{ 'YYYY-MM-DD': [task, ...] }，到那天自动并进今日
+  out.plan = (s.plan && typeof s.plan === 'object' && !Array.isArray(s.plan)) ? s.plan : {};
+  Object.keys(out.plan).forEach(k => {
+    if (!Array.isArray(out.plan[k])) delete out.plan[k];
+    else out.plan[k] = out.plan[k].map(t => Object.assign({
+      id: uid(), title: '', diff: 'normal', done: false, awarded: false,
+      exp: 0, carried: false, extra: false, goalId: null, msId: null,
+    }, t));
+  });
+  out.v = 4;
   return out;
 }
 
@@ -192,11 +202,18 @@ function normalizeMs(m) {
     done: !!(m && m.done),
     doneAt: (m && m.doneAt) || null,
     awarded: !!(m && m.awarded),
+    // 时间轴：相对于目标开始日期的第几周；0 = 还没排期
+    kind: m && m.kind === 'task' ? 'task' : 'milestone',
+    w1: clamp(parseInt(m && m.w1, 10) || 0, 0, 200),
+    w2: clamp(parseInt(m && m.w2, 10) || 0, 0, 200),
   };
 }
 
 function normalizeGoal(g) {
-  return {
+  const created = g.createdAt || Date.now();
+  const startDate = g.startDate || todayKey(new Date(created));
+  const w2fix = v => v;
+  const out = {
     id: g.id || uid(),
     title: String(g.title || '未命名目标'),
     icon: g.icon || '🎯',
@@ -204,11 +221,16 @@ function normalizeGoal(g) {
     why: g.why || '',
     due: g.due || '',
     status: g.status === 'done' ? 'done' : 'active',
-    createdAt: g.createdAt || Date.now(),
+    createdAt: created,
     doneAt: g.doneAt || null,
     awarded: !!g.awarded,
+    startDate,
+    weeks: clamp(parseInt(g.weeks, 10) || 12, 1, 104),
     milestones: (Array.isArray(g.milestones) ? g.milestones : []).map(normalizeMs),
   };
+  // 结束周不能小于开始周
+  out.milestones.forEach(m => { if (m.w2 && m.w2 < m.w1) m.w2 = m.w1; });
+  return out;
 }
 
 /* ---------------- 等级数学 ---------------- */
@@ -357,11 +379,20 @@ function rollover() {
     }
   }
   S.day = newDay(tk);
-  S.day.tasks = carry.map(t => ({
+  // 今天排期过的任务优先并入，再把昨天没做完的结转进来
+  const todayPlan = (S.plan && S.plan[tk]) || [];
+  if (S.plan) delete S.plan[tk];
+  const planned = todayPlan.map(t => ({
+    id: uid(), title: t.title, diff: t.diff,
+    done: false, awarded: false, exp: 0, carried: false, extra: false,
+    goalId: t.goalId || null, msId: t.msId || null,
+  }));
+  const carried = carry.map(t => ({
     id: uid(), title: t.title, diff: t.diff,
     done: false, awarded: false, exp: 0, carried: true, extra: false,
     goalId: t.goalId || null, msId: t.msId || null,
   }));
+  S.day.tasks = planned.concat(carried);
 
   const yest = addDays(tk, -1);
   if (S.lastClearedDate !== yest) S.streak = 0;
@@ -909,6 +940,8 @@ function renderSetup() {
 function render() {
   syncHistory();
   renderToday();
+  renderUpcoming();
+  renderWeekPlan();
   renderGoals();
   renderGrowth();
   renderQuest();
@@ -1096,6 +1129,117 @@ function dueText(g) {
   return `超期 ${-d} 天`;
 }
 
+/* ---------------- 时间轴：第几周 ---------------- */
+function goalStart(g) { return g.startDate || todayKey(new Date(g.createdAt || Date.now())); }
+
+/** 今天是这个目标的第几周（1 起算） */
+function goalWeek(g, dateKey = todayKey()) {
+  return Math.floor(diffDays(goalStart(g), dateKey) / 7) + 1;
+}
+
+function goalWeekRange(g, w) {
+  const s = addDays(goalStart(g), (w - 1) * 7);
+  return [s, addDays(s, 6)];
+}
+
+function msWeekEnd(m) { return m.w2 && m.w2 > m.w1 ? m.w2 : m.w1; }
+
+function msWeeksText(m) {
+  if (!m.w1) return '';
+  return msWeekEnd(m) > m.w1 ? `第 ${m.w1}–${msWeekEnd(m)} 周` : `第 ${m.w1} 周`;
+}
+
+function msActiveInWeek(g, m, w) {
+  if (!m.w1) return false;
+  return w >= m.w1 && w <= msWeekEnd(m);
+}
+
+/** 所有目标里，本周该动、还没完成的计划项 */
+function currentWeekItems() {
+  const out = [];
+  activeGoals().forEach(g => {
+    const cw = goalWeek(g);
+    if (cw < 1) return;
+    g.milestones.forEach(m => {
+      if (!m.done && msActiveInWeek(g, m, cw)) out.push({ g, m, cw });
+    });
+  });
+  return out;
+}
+
+function fmtDay(k) {
+  const d = parseKey(k);
+  return `${d.getMonth() + 1}/${d.getDate()} 周${WEEK_CN[(d.getDay() + 6) % 7]}`;
+}
+
+/* ---------------- 排期：把计划项放到某一天 ---------------- */
+function scheduleTask(gid, mid, dateKey) {
+  const g = findGoal(gid);
+  const m = g && g.milestones.find(x => x.id === mid);
+  if (!g || !m) return;
+  const task = {
+    id: uid(), title: m.title, diff: 'normal',
+    done: false, awarded: false, exp: 0, carried: false, extra: false,
+    goalId: gid, msId: mid,
+  };
+  if (dateKey === todayKey()) {
+    mutate(() => { S.day.tasks.push(Object.assign({}, task, { extra: !!S.day.cleared })); });
+    toast('已加入今日', 'good');
+  } else {
+    mutate(() => {
+      if (!S.plan[dateKey]) S.plan[dateKey] = [];
+      S.plan[dateKey].push(task);
+    });
+    toast(`已排到 ${fmtDay(dateKey)}`, 'good');
+  }
+  tap(10);
+}
+
+function openScheduleSheet(gid, mid) {
+  const g = findGoal(gid);
+  const m = g && g.milestones.find(x => x.id === mid);
+  if (!m) return;
+  const today = todayKey();
+  let html = `<p class="note" style="margin-top:0">把「${esc(m.title)}」排到哪天？</p><div class="day-picker">`;
+  for (let i = 0; i < 7; i++) {
+    const k = addDays(today, i);
+    const d = parseKey(k);
+    const label = i === 0 ? '今天' : i === 1 ? '明天' : `周${WEEK_CN[(d.getDay() + 6) % 7]}`;
+    html += `<button data-date="${k}"><b>${label}</b><i>${d.getMonth() + 1}/${d.getDate()}</i></button>`;
+  }
+  html += '</div>';
+  openSheet('排到哪天', html, () => {
+    $$('#sheetBody .day-picker button').forEach(b => {
+      b.onclick = () => {
+        const date = b.dataset.date;
+        closeSheet();
+        setTimeout(() => scheduleTask(gid, mid, date), 60);
+      };
+    });
+  });
+}
+
+function upcomingList(limit = 40) {
+  const today = todayKey();
+  const out = [];
+  Object.keys(S.plan || {}).sort().forEach(k => {
+    if (k <= today) return;
+    (S.plan[k] || []).forEach(t => out.push({ date: k, task: t }));
+  });
+  return out.slice(0, limit);
+}
+
+function removePlanned(dateKey, id) {
+  mutate(() => {
+    const arr = S.plan[dateKey];
+    if (!arr) return;
+    const i = arr.findIndex(t => t.id === id);
+    if (i >= 0) arr.splice(i, 1);
+    if (!arr.length) delete S.plan[dateKey];
+  });
+  toast('已取消排期');
+}
+
 /** 完成里程碑；返回 'goal' | 'ms' | null。不自带 mutate，由调用方统一结算经验 */
 function completeMilestone(ms, goal) {
   if (!ms || ms.done) return null;
@@ -1279,15 +1423,20 @@ function goalChip(t) {
 function msRowHTML(g, m) {
   const isCount = m.type === 'count';
   const pct = isCount ? clamp(Math.round(m.progress / m.target * 100), 0, 100) : 0;
-  const sub = m.done ? '已完成' : isCount ? `${m.progress} / ${m.target}` : '未完成';
-  return `<div class="ms-row ${m.done ? 'done' : ''}" data-mid="${m.id}">
+  const bits = [];
+  if (m.kind === 'milestone') bits.push('⭐ 里程碑');
+  const wk = msWeeksText(m);
+  bits.push(wk || '未排期');
+  if (isCount) bits.push(`${m.progress}/${m.target}`);
+  const sub = m.done ? '已完成' : bits.join(' · ');
+  return `<div class="ms-row ${m.done ? 'done' : ''} ${m.kind === 'milestone' ? 'is-ms' : ''}" data-mid="${m.id}">
     <button class="ms-check" data-act="mtoggle">${m.done ? '✓' : (isCount ? '+' : '')}</button>
     <div class="ms-body" data-act="medit">
       <div class="ms-title">${esc(m.title)}</div>
       ${isCount ? `<div class="ms-progress"><i style="width:${pct}%"></i></div>` : ''}
-      <div class="ms-sub">${sub}</div>
+      <div class="ms-sub">${esc(sub)}</div>
     </div>
-    ${m.done ? '' : '<button class="ms-add" data-act="mtoday">→今日</button>'}
+    ${m.done ? '' : '<button class="ms-add" data-act="msch">排期</button>'}
   </div>`;
 }
 
@@ -1297,7 +1446,9 @@ function goalCardHTML(g) {
   const doneN = g.milestones.filter(m => m.done).length;
   const pct = goalProgress(g);
   const due = dueText(g);
-  const meta = [c.name, total ? `${doneN}/${total} 里程碑` : '还没有里程碑', due].filter(Boolean).join(' · ');
+  const cw = goalWeek(g);
+  const weekTxt = cw < 1 ? '未开始' : cw > g.weeks ? `超出 ${g.weeks} 周计划` : `第 ${cw}/${g.weeks} 周`;
+  const meta = [c.name, weekTxt, total ? `${doneN}/${total}` : '还没排计划', due].filter(Boolean).join(' · ');
   const rows = g.milestones.map(m => msRowHTML(g, m)).join('');
   return `<div class="card goal-card" data-gid="${g.id}">
     <div class="goal-head">
@@ -1310,9 +1461,9 @@ function goalCardHTML(g) {
     </div>
     <div class="goal-bar"><i style="width:${pct}%"></i></div>
     ${g.why ? `<div class="goal-why">「${esc(g.why)}」</div>` : ''}
-    <div class="ms-list">${rows || '<div class="ms-empty">还没有里程碑。加一个<strong>能量出来</strong>的，比如「12 周」「3 次」「1 个作品」。</div>'}</div>
+    <div class="ms-list">${rows || '<div class="ms-empty">还没有计划项。加一条，写上「第几周做」，就能排到具体某天。</div>'}</div>
     <div class="goal-foot">
-      <button class="ghost-btn" data-act="madd">+ 里程碑</button>
+      <button class="ghost-btn" data-act="madd">+ 计划项</button>
     </div>
   </div>`;
 }
@@ -1348,13 +1499,66 @@ function renderGoals() {
   }
 }
 
+/* ---------------- 渲染：本周要做的 ---------------- */
+function renderWeekPlan() {
+  const card = $('#weekCard');
+  if (!card) return;
+  const items = currentWeekItems();
+  card.hidden = items.length === 0;
+  if (!items.length) return;
+
+  const wkStart = weekKeyOf();
+  $('#weekLabel').textContent = `${wkStart.slice(5)}–${addDays(wkStart, 6).slice(5)}`;
+
+  $('#weekList').innerHTML = items.map(({ g, m }) => `
+    <div class="ms-row wk-row" data-gid="${g.id}" data-mid="${m.id}">
+      <span class="wk-ico">${esc(g.icon || '🎯')}</span>
+      <div class="ms-body">
+        <div class="ms-title">${esc(m.title)}</div>
+        <div class="ms-sub">${esc(g.title)}${m.kind === 'milestone' ? ' · ⭐ 里程碑' : ''}</div>
+      </div>
+      <button class="ms-add" data-act="wsch">排期</button>
+    </div>`).join('');
+}
+
+/* ---------------- 渲染：接下来几天 ---------------- */
+function renderUpcoming() {
+  const card = $('#upcomingCard');
+  if (!card) return;
+  const list = upcomingList();
+  card.hidden = list.length === 0;
+  if (!list.length) return;
+
+  const days = new Set(list.map(x => x.date)).size;
+  $('#upcomingCount').textContent = `${days} 天 · ${list.length} 件`;
+
+  let html = '';
+  let cur = '';
+  list.forEach(({ date, task }) => {
+    if (date !== cur) {
+      cur = date;
+      html += `<div class="up-date">${fmtDay(date)}</div>`;
+    }
+    const g = task.goalId ? findGoal(task.goalId) : null;
+    html += `<div class="up-row" data-date="${date}" data-id="${task.id}">
+      <span class="up-dot"></span>
+      <div class="up-body">
+        <div class="up-title">${esc(task.title)}</div>
+        ${g ? `<div class="up-sub">${esc(g.icon || '🎯')} ${esc(g.title)}</div>` : ''}
+      </div>
+      <button class="up-del" data-act="updel">✕</button>
+    </div>`;
+  });
+  $('#upcomingList').innerHTML = html;
+}
+
 /* ---------------- 弹层：目标 / 里程碑 ---------------- */
 function openGoalSheet(gid, preset) {
   const g = gid ? findGoal(gid) : null;
   const isEdit = !!g;
   const cur = g
-    ? { title: g.title, icon: g.icon, cat: g.cat, why: g.why, due: g.due, status: g.status }
-    : Object.assign({ title: '', icon: '🎯', cat: 'life', why: '', due: '', status: 'active' }, preset || {});
+    ? { title: g.title, icon: g.icon, cat: g.cat, why: g.why, due: g.due, status: g.status, weeks: g.weeks, startDate: g.startDate }
+    : Object.assign({ title: '', icon: '🎯', cat: 'life', why: '', due: '', status: 'active', weeks: 12, startDate: todayKey() }, preset || {});
 
   const iconBtns = GOAL_ICONS.map(i =>
     `<button data-v="${i}" class="${cur.icon === i ? 'on' : ''}">${i}</button>`).join('');
@@ -1371,6 +1575,14 @@ function openGoalSheet(gid, preset) {
     <label class="field"><span>分类</span>
       <div class="seg wrap" id="gCat">${catBtns}</div>
     </label>
+    <div class="row-2">
+      <label class="field"><span>开始日期</span>
+        <input id="gStart" type="date" value="${esc(cur.startDate || todayKey())}">
+      </label>
+      <label class="field"><span>计划几周</span>
+        <input id="gWeeks" type="number" min="1" max="104" step="1" value="${cur.weeks || 12}">
+      </label>
+    </div>
     <label class="field"><span>截止日期（可留空）</span>
       <input id="gDue" type="date" value="${esc(cur.due || '')}">
     </label>
@@ -1405,12 +1617,14 @@ function openGoalSheet(gid, preset) {
       if (!title) { toast('先写一个目标'); return; }
       const data = {
         title, icon, cat,
+        startDate: $('#gStart').value || todayKey(),
+        weeks: clamp(parseInt($('#gWeeks').value, 10) || 12, 1, 104),
         due: $('#gDue').value || '',
         why: $('#gWhy').value.trim(),
       };
       closeSheet();
       saveGoal(data, gid);
-      toast(isEdit ? '已保存' : '目标已创建，接下来给它加里程碑', 'good');
+      toast(isEdit ? '已保存' : '目标已创建，接下来排计划', 'good');
     };
 
     if (isEdit) {
@@ -1439,14 +1653,33 @@ function openGoalSheet(gid, preset) {
 }
 
 function openMsSheet(gid, mid) {
+  const g = findGoal(gid);
+  if (!g) return;
   const m = mid ? findMs(gid, mid) : null;
   const isEdit = !!m;
-  const cur = m || { title: '', type: 'check', target: 3, progress: 0, done: false };
+  const cur = m || { title: '', type: 'check', target: 3, progress: 0, done: false, kind: 'task', w1: 0, w2: 0 };
+  const maxW = Math.max(1, g.weeks || 12);
 
-  openSheet(isEdit ? '编辑里程碑' : '新建里程碑', `
-    <label class="field"><span>里程碑</span>
-      <input id="mTitle" type="text" placeholder="比如：连续 12 周每周运动 3 次" value="${esc(cur.title)}">
+  openSheet(isEdit ? '编辑计划项' : '添加计划项', `
+    <label class="field"><span>要做什么</span>
+      <input id="mTitle" type="text" placeholder="比如：做完登录和支付流程" value="${esc(cur.title)}">
     </label>
+
+    <label class="field"><span>排在第几周（0 = 还没排）</span>
+      <div class="row-2">
+        <input id="mW1" type="number" min="0" max="${maxW}" step="1" value="${cur.w1 || 0}" placeholder="从第几周">
+        <input id="mW2" type="number" min="0" max="${maxW}" step="1" value="${cur.w2 || 0}" placeholder="到第几周">
+      </div>
+    </label>
+    <p class="note" style="margin-top:-6px">这个目标一共 ${maxW} 周。只填左边 = 单周；两边都填 = 跨周。</p>
+
+    <label class="field"><span>算不算里程碑</span>
+      <div class="seg" id="mKind">
+        <button data-v="task" class="${cur.kind !== 'milestone' ? 'on' : ''}">普通任务</button>
+        <button data-v="milestone" class="${cur.kind === 'milestone' ? 'on' : ''}">⭐ 里程碑</button>
+      </div>
+    </label>
+
     <label class="field"><span>怎么算完成</span>
       <div class="seg" id="mType">
         <button data-v="check" class="${cur.type !== 'count' ? 'on' : ''}">打勾（一次性）</button>
@@ -1457,7 +1690,7 @@ function openMsSheet(gid, mid) {
       <span>要做多少次</span>
       <input id="mTarget" type="number" min="1" max="999" step="1" value="${cur.type === 'count' ? cur.target : 3}">
     </label>
-    <p class="note" style="margin-top:0">计数型的里程碑，每完成一次关联的今日任务就自动 +1 —— 不用手动维护进度。</p>
+    <p class="note" style="margin-top:0">计数型每完成一次关联的今日任务就自动 +1；打勾型要手动点。</p>
     <button class="primary-btn wide" id="mSave" style="margin-top:8px">${isEdit ? '保存' : '添加'}</button>
     ${isEdit ? `<div class="row-2" style="margin-top:9px">
       ${cur.type === 'count' ? '<button class="ghost-btn" id="mReset">重置进度</button>' : '<button class="ghost-btn" id="mReset" disabled>重置进度</button>'}
@@ -1465,7 +1698,9 @@ function openMsSheet(gid, mid) {
     </div>` : ''}
   `, () => {
     let type = cur.type === 'count' ? 'count' : 'check';
+    let kind = cur.kind === 'milestone' ? 'milestone' : 'task';
     const tRow = $('#mTargetRow');
+
     $$('#mType button').forEach(b => {
       b.onclick = () => {
         type = b.dataset.v;
@@ -1474,18 +1709,29 @@ function openMsSheet(gid, mid) {
         tap(6);
       };
     });
+    $$('#mKind button').forEach(b => {
+      b.onclick = () => {
+        kind = b.dataset.v;
+        $$('#mKind button').forEach(x => x.classList.toggle('on', x === b));
+        tap(6);
+      };
+    });
     if (!isEdit) focusLater('#mTitle', 300);
 
     $('#mSave').onclick = () => {
       const title = $('#mTitle').value.trim();
       if (!title) { toast('写点内容'); return; }
+      let w1 = clamp(parseInt($('#mW1').value, 10) || 0, 0, 200);
+      let w2 = clamp(parseInt($('#mW2').value, 10) || 0, 0, 200);
+      if (w1 === 0) w2 = 0;
+      if (w2 && w2 < w1) w2 = w1;
       const data = {
-        title, type,
+        title, type, kind, w1, w2,
         target: type === 'count' ? clamp(parseInt($('#mTarget').value, 10) || 3, 1, 999) : 1,
       };
       closeSheet();
       saveMilestone(gid, data, mid);
-      toast(isEdit ? '已保存' : '里程碑已添加', 'good');
+      toast(isEdit ? '已保存' : '计划项已添加', 'good');
     };
 
     if (isEdit) {
@@ -1652,7 +1898,21 @@ function bindEvents() {
     else if (a === 'madd') openMsSheet(gid);
     else if (a === 'mtoggle' && mid) clickMilestone(gid, mid);
     else if (a === 'medit' && mid) openMsSheet(gid, mid);
-    else if (a === 'mtoday' && mid) taskFromMs(gid, mid);
+    else if (a === 'msch' && mid) openScheduleSheet(gid, mid);
+  });
+  $('#weekList').addEventListener('click', e => {
+    const row = e.target.closest('.wk-row');
+    if (!row) return;
+    const act = e.target.closest('[data-act]');
+    if (!act || act.dataset.act !== 'wsch') return;
+    openScheduleSheet(row.dataset.gid, row.dataset.mid);
+  });
+  $('#upcomingList').addEventListener('click', e => {
+    const row = e.target.closest('.up-row');
+    if (!row) return;
+    const act = e.target.closest('[data-act]');
+    if (!act || act.dataset.act !== 'updel') return;
+    removePlanned(row.dataset.date, row.dataset.id);
   });
   $('#goalDoneList').addEventListener('click', e => {
     const el = e.target.closest('.done-goal');
